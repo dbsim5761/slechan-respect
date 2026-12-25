@@ -32,7 +32,7 @@ input,select{font:inherit;color:var(--ink);background:#fff;border:1px solid var(
 @media(max-width:800px){#side{width:44vw;bottom:130px;top:56px;font-size:12px}#bar{right:0}#title h1{font-size:18px}}
 </style></head><body>
 <canvas id="c"></canvas>
-<div id="title"><h1>주식게임 3D 리메이크</h1><button id="man">설명서</button></div>
+<div id="title"><h1>주식게임 3D 리메이크</h1><button id="man">설명서</button><span id="rm" style="display:none;background:var(--pn);border:1px solid var(--ln);padding:4px 10px;border-radius:4px;font-weight:600"></span><button id="shr" style="display:none">코드 공유</button></div>
 <div id="hud">남은 시간 <b id="tm">--:--</b> &nbsp; 내 자금 <b id="cash">0</b> <span id="stash"></span></div>
 <div id="dead"></div>
 <div id="side"><h4>주식 시세 (빨강 상승 · 파랑 하락)</h4><div id="plist"></div><h4>실시간 이슈</h4><div id="log"></div></div>
@@ -87,31 +87,58 @@ firebase.initializeApp(FIREBASE_CONFIG);
 const db=firebase.database();
 let off=0;db.ref('.info/serverTimeOffset').on('value',s=>off=s.val()||0);
 const now=()=>Date.now()+off;
-let me=null,P={},H={},POS={},endAt=0,over=false,LOG=[],ADM=false,IVA={};
+let me=null,P={},H={},POS={},endAt=0,over=false,LOG=[],ADM=false,IVA={},room=null;
+
+/* ---------- 방 ---------- */
+const CH='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const rf=p=>db.ref('rooms/'+room+(p?'/'+p:''));
+async function makeRoom(){
+ for(let i=0;i<8;i++){const c=Array.from({length:5},()=>CH[Math.random()*CH.length|0]).join('');
+  const r=await db.ref('rooms/'+c+'/info/created').transaction(v=>v?undefined:Date.now());if(r.committed)return c}
+ throw new Error('방 생성 실패')}
+const roomURL=c=>location.origin+location.pathname+'?room='+c+(TEST?'&test':'');
+async function shareRoom(){
+ const url=roomURL(room),txt=`주식게임 3D 방 코드: ${room}`;
+ try{if(navigator.share){await navigator.share({title:'주식게임 3D 리메이크',text:txt,url});return}}catch(e){if(e&&e.name=='AbortError')return}
+ try{await navigator.clipboard.writeText(txt+'\n'+url);toast('방 코드와 초대 링크를 복사했습니다: '+room)}catch(e){prompt('아래 내용을 복사해 공유하세요',txt+' '+url)}}
+function setRoomUI(){
+ $('#rm').textContent='방 코드 '+room;$('#rm').style.display='inline-block';$('#shr').style.display='inline-block';$('#shr').onclick=shareRoom;
+ $('#rc').innerHTML=`방 코드 <b style="font-size:22px;letter-spacing:3px">${room}</b> <button id="shr2">코드 공유</button>`;$('#rc').style.display='block';$('#shr2').onclick=shareRoom;
+ $('#s0').style.display='none';$('#s1').style.display='block'}
+async function joinRoom(code){
+ code=(code||'').trim().toUpperCase();if(!/^[A-Z0-9]{4,8}$/.test(code))return toast('방 코드를 확인하세요');
+ const s=await db.ref('rooms/'+code+'/info/created').get();if(!s.exists())return toast('존재하지 않는 방 코드입니다');
+ room=code;setRoomUI()}
 
 /* ---------- 로그인 ---------- */
 function loginUI(){
  const lb=$('#lb');
- lb.innerHTML=`<h3>주식게임 3D 리메이크</h3><div id="s1">
+ lb.innerHTML=`<h3>주식게임 3D 리메이크</h3><div id="s0"><p>방을 만들거나, 받은 방 코드로 입장하세요.</p>
+  <button class="p" id="mk">방 만들기</button>
+  <label>방 코드<input id="rcode" maxlength="8" style="text-transform:uppercase" placeholder="예: AB3K9"></label><button id="jn">방 입장</button></div>
+  <div id="s1" style="display:none"><p id="rc" style="display:none"></p>
   ${ROSTER.length?`<label>학번 · 이름<select id="ro">${ROSTER.map(r=>`<option>${r}</option>`).join('')}</select></label>`
   :`<label>학번<input id="sid"></label><label>이름<input id="nm"></label>`}
   <button class="p" id="n1">다음</button> <button id="adm">관리자</button></div>
   <div id="s2" style="display:none"><label>회사 이름<input id="co" maxlength="12"></label><button class="p" id="n2">다음</button></div>
   <div id="s3" style="display:none"><p>어떤 산업을 운영할까요?</p><div class="ind">${Object.entries(IND).map(([k,v])=>`<button data-k="${k}" style="--c:#${v.c.toString(16).padStart(6,'0')}">${v.n}<br><small>${v.w}</small></button>`).join('')}</div></div>`;
  let sid,nm,co;
+ $('#mk').onclick=async()=>{$('#mk').disabled=true;try{room=await makeRoom();setRoomUI();toast('방이 만들어졌습니다. 방 코드를 공유하세요')}catch(e){toast('방 생성에 실패했습니다');$('#mk').disabled=false}};
+ $('#jn').onclick=()=>joinRoom($('#rcode').value);
+ const qr=new URLSearchParams(location.search).get('room');if(qr){$('#rcode').value=qr;joinRoom(qr)}
  $('#n1').onclick=async()=>{
   if(ROSTER.length){const t=$('#ro').value.split(/\s+/);sid=t[0];nm=t.slice(1).join(' ')}
   else{sid=$('#sid').value.trim();nm=$('#nm').value.trim()}
   if(!sid||!nm)return toast('학번과 이름을 입력하세요');
   if(/[.#$\[\]\/]/.test(sid))return toast('학번에 특수문자를 쓸 수 없습니다');
-  const s=await db.ref('players/'+sid).get();
+  const s=await rf('players/'+sid).get();
   if(s.exists()){me=sid;return boot()}               // 재접속
   $('#s1').style.display='none';$('#s2').style.display='block'};
  $('#adm').onclick=()=>{if(prompt('관리자 코드를 입력하세요')===ADMIN_CODE){ADM=true;me='__admin';boot()}else toast('코드가 틀렸습니다')};
  $('#n2').onclick=()=>{co=$('#co').value.trim();if(!co)return toast('회사 이름을 입력하세요');$('#s2').style.display='none';$('#s3').style.display='block'};
  lb.querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{
-  me=sid;const slot=(await db.ref('meta/nextSlot').transaction(v=>(v||0)+1)).snapshot.val()-1;
-  await db.ref('players/'+me).set({name:nm,company:co,ind:b.dataset.k,slot,cash:75,price:10000,prev:10000,alive:true,stash:0,fAt:0,final:0});
+  me=sid;const slot=(await rf('meta/nextSlot').transaction(v=>(v||0)+1)).snapshot.val()-1;
+  await rf('players/'+me).set({name:nm,company:co,ind:b.dataset.k,slot,cash:75,price:10000,prev:10000,alive:true,stash:0,fAt:0,final:0});
   boot()});
 }
 
@@ -119,39 +146,39 @@ function loginUI(){
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2600)}
 function openM(h){$('#mb').innerHTML=h;$('#modal').style.display='flex'}
 function closeM(){$('#modal').style.display='none'}
-const addCash=(id,d,f='cash')=>db.ref(`players/${id}/${f}`).transaction(v=>(v||0)+d);
-const LOGP=(txt,d)=>db.ref('log').push({t:now(),txt,d:d||0});
+const addCash=(id,d,f='cash')=>rf(`players/${id}/${f}`).transaction(v=>(v||0)+d);
+const LOGP=(txt,d)=>rf('log').push({t:now(),txt,d:d||0});
 const others=()=>Object.entries(P).filter(([i,p])=>i!=me&&p.alive);
 const invVal=id=>Object.entries(IVA[id]||{}).reduce((t,[c,u])=>t+u*(P[c]?P[c].price:0),0);
 const score=(p,id)=>(p.alive?p.cash:p.final)+(p.stash||0)+invVal(id);
 async function mulPrice(id,m){
  const was=P[id]&&P[id].alive;
- const r=await db.ref('players/'+id).transaction(v=>{if(!v)return v;v.prev=v.price;v.price=Math.max(300,Math.round(v.price*m));
+ const r=await rf('players/'+id).transaction(v=>{if(!v)return v;v.prev=v.price;v.price=Math.max(300,Math.round(v.price*m));
   if(v.alive&&v.price<=1500){v.alive=false;v.final=v.cash;v.why='bankrupt'}return v});
  const v=r.snapshot.val();if(was&&v&&!v.alive)LOGP(`${v.company} 파산! 최종 자산 ${fmt(v.final)}`)}
 async function kill(id,why,msg){
- await db.ref('players/'+id).transaction(v=>{if(v&&v.alive){v.alive=false;v.final=v.cash;v.why=why}return v});LOGP(msg)}
+ await rf('players/'+id).transaction(v=>{if(v&&v.alive){v.alive=false;v.final=v.cash;v.why=why}return v});LOGP(msg)}
 
 /* ---------- 부팅 ---------- */
 function boot(){
  $('#login').style.display='none';
- if(!ADM)db.ref('meta/endAt').transaction(v=>v||now()+GAME_MIN*6e4);
+ if(!ADM)rf('meta/endAt').transaction(v=>v||now()+GAME_MIN*6e4);
  init3d();
  if(ADM){['b1','b2','b3','b4','b5','b6'].forEach(i=>$('#'+i).style.display='none');$('#hud').innerHTML='관리자 모드 · 남은 시간 <b id="tm">--:--</b>'}else $('#b7').style.display='none';
- db.ref('invest').on('value',s=>{IVA=s.val()||{};ui()});
- let ra=null;db.ref('meta/resetAt').on('value',s=>{const v=s.val()||0;if(ra===null)ra=v;else if(v!==ra)location.reload()});
+ rf('invest').on('value',s=>{IVA=s.val()||{};ui()});
+ let ra=null;rf('meta/resetAt').on('value',s=>{const v=s.val()||0;if(ra===null)ra=v;else if(v!==ra)location.reload()});
  let first=true;
- db.ref('players').on('value',s=>{P=s.val()||{};if(!ADM&&!first&&Object.keys(P).length&&!P[me]){alert('관리자에 의해 퇴장되었습니다.');return location.reload()}syncB(first);first=false;ui()});
- db.ref('holdings/'+me).on('value',s=>H=s.val()||{});
- db.ref('pos').on('value',s=>POS=s.val()||{});
- db.ref('meta/endAt').on('value',s=>endAt=s.val()||0);
- db.ref('meta/over').on('value',s=>{if(s.val())finish()});
+ rf('players').on('value',s=>{P=s.val()||{};if(!ADM&&!first&&Object.keys(P).length&&!P[me]){alert('관리자에 의해 퇴장되었습니다.');return location.reload()}syncB(first);first=false;ui()});
+ rf('holdings/'+me).on('value',s=>H=s.val()||{});
+ rf('pos').on('value',s=>POS=s.val()||{});
+ rf('meta/endAt').on('value',s=>endAt=s.val()||0);
+ rf('meta/over').on('value',s=>{if(s.val())finish()});
  const t0=now();
- db.ref('log').limitToLast(40).on('child_added',s=>{const v=s.val();LOG.unshift(v);LOG.length=Math.min(LOG.length,40);renderLog();
+ rf('log').limitToLast(40).on('child_added',s=>{const v=s.val();LOG.unshift(v);LOG.length=Math.min(LOG.length,40);renderLog();
   if(v.kind=='meteor'&&v.t>t0-1e4){meteorFx();toast('소고기 운석 추락!!')}});
- db.ref('attacks').limitToLast(1).on('child_added',s=>{const a=s.val();if(a.t>t0-1e4&&P[a.to]){effect(a.ind,B[a.to].g.position.x,B[a.to].g.position.z);
+ rf('attacks').limitToLast(1).on('child_added',s=>{const a=s.val();if(a.t>t0-1e4&&P[a.to]){effect(a.ind,B[a.to].g.position.x,B[a.to].g.position.z);
   toast(`${P[a.from]?P[a.from].company:'누군가'}의 ${IND[a.ind].w}! ${P[a.to].company} 공격`)}});
- db.ref('offers').orderByChild('to').equalTo(me).on('child_added',s=>showOffer(s.key,s.val()));
+ rf('offers').orderByChild('to').equalTo(me).on('child_added',s=>showOffer(s.key,s.val()));
  let l4=Math.floor(now()/4e3),l2=Math.floor(now()/12e4);
  setInterval(()=>{
   const t=now();if(endAt&&t>=endAt&&!over)return finish();if(over)return;
@@ -163,7 +190,7 @@ function boot(){
   for(const [id,pc] of Object.entries(H)){const q=P[id];if(q&&q.alive)g+=pc/100*incOf(q)}
   addCash(me,Math.round(g*10)/10)},4000);
 }
-const claim=(k,b)=>db.ref('claims/'+k).transaction(v=>(v||0)<b?b:undefined).then(r=>r.committed);
+const claim=(k,b)=>rf('claims/'+k).transaction(v=>(v||0)<b?b:undefined).then(r=>r.committed);
 
 /* ---------- 이벤트 (선점한 한 클라이언트만 실행) ---------- */
 async function doIssue(){
@@ -172,9 +199,9 @@ async function doIssue(){
  const [txt,sg]=L[Math.random()*L.length|0];const d=sg*(2+Math.random()*7)/100;
  await mulPrice(id,1+d);LOGP(`${p.company}: ${txt}`,d)}
 async function meteor(){
-  await db.ref('log').push({t:now(),kind:'meteor',txt:'소고기 운석이 모든 회사 사옥 위로 추락했습니다!',d:0});
-  for(const [id,p] of Object.entries(P))if(p.alive)await db.ref('players/'+id).update({alive:false,final:p.cash,why:'meteor'});
-  return db.ref('meta/over').set(true)}
+  await rf('log').push({t:now(),kind:'meteor',txt:'소고기 운석이 모든 회사 사옥 위로 추락했습니다!',d:0});
+  for(const [id,p] of Object.entries(P))if(p.alive)await rf('players/'+id).update({alive:false,final:p.cash,why:'meteor'});
+  return rf('meta/over').set(true)}
 async function doRoll(){
  if(Math.random()<0.0008*K)return meteor();
  for(const [id,p] of Object.entries(P))if(p.alive&&Math.random()<0.002*K)await kill(id,'assassin',`${p.company} 회장 ${p.name} 암살됨! 최종 자산 ${fmt(p.cash)}`)}
@@ -185,7 +212,7 @@ $('#man').onclick=()=>openM(`<h3>설명서</h3><div style="font-size:13px">
 <p><b>조작</b> WASD 또는 방향키로 이동, 마우스 드래그(또는 Q/E)로 시선 회전, 마우스 휠로 확대·축소합니다.</p>
 <p><b>랜덤 이벤트</b><br>· 2분마다 각 플레이어 암살 0.2%<br>· 2분마다 모두에게 소고기 운석 추락 0.08% (모든 사옥 파괴)<br>· 4초마다 작은 이슈 발생 → 주가 변동</p>
 <p><b>하단 버튼</b><br>1. 타 회사 인수: 지분 선택·제안 → 상대 회장이 수락/거절 (지분만큼 상대 수익을 배당받음)<br>2. 공장 세우기: 1000억, 1분 30초마다 가능, 승인 50% → 성공 시 주가 상승<br>3. 능력 사용: 100억, 타사 사옥 파괴 (첨단:핵폭탄 / 중공업:배 / 건설:슬찬 용역 / 식품:거대 케첩 / 문화:아이돌 응원봉). 파괴된 회사는 최종 자산이 기록되고 더는 운영할 수 없음<br>4. 횡령: 원하는 만큼 회사 자본 횡령, 5% 확률로 적발되어 주가 폭락</p>
-<p>회사가 망하기 전에 횡령해 둔 돈이 있으면, 파산·파괴 후에도 그 돈으로 능력을 쓸 수 있습니다.</p><p><b>추가 규칙</b><br>· 시작 자금은 75억<br>· 자진 사퇴: 회장직에서 물러나며 그때의 자금이 최종 자산으로 기록됨<br>· 회장직을 잃으면(사퇴·사옥 파괴·파산·암살) 은닉 자금으로 주식 투자자가 되어 다른 회사 주식을 사고팔 수 있고, 투자 평가액은 최종 순위에 반영됨</p></div><button class="p" onclick="closeM()">닫기</button>`);
+<p>회사가 망하기 전에 횡령해 둔 돈이 있으면, 파산·파괴 후에도 그 돈으로 능력을 쓸 수 있습니다.</p><p><b>추가 규칙</b><br>· 시작 자금은 75억<br>· 자진 사퇴: 회장직에서 물러나며 그때의 자금이 최종 자산으로 기록됨<br>· 회장직을 잃으면(사퇴·사옥 파괴·파산·암살) 은닉 자금으로 주식 투자자가 되어 다른 회사 주식을 사고팔 수 있고, 투자 평가액은 최종 순위에 반영됨</p><p><b>방</b> 상단의 방 코드를 친구들에게 공유하면 같은 방에서 함께 플레이합니다. 방마다 게임과 데이터가 완전히 분리되며, 게임이 끝나면 "새 방 만들기"로 다시 플레이할 수 있습니다.</p></div><button class="p" onclick="closeM()">닫기</button>`);
 
 $('#b1').onclick=()=>{const L=others();if(!L.length)return toast('인수할 회사가 없습니다');
  openM(`<h3>타 회사 인수하기</h3><label>인수할 회사<select id="t">${L.map(([i,p])=>`<option value="${i}">${p.company} (${p.name}) · 시총 ${fmt(mc(p))}</option>`).join('')}</select></label>
@@ -195,24 +222,24 @@ $('#b1').onclick=()=>{const L=others();if(!L.length)return toast('인수할 회�
  $('#t').onchange=$('#pc').oninput=upd;upd();
  $('#go').onclick=async()=>{const to=$('#t').value,pct=+$('#pc').value,cost=upd();
   if(P[me].cash<cost)return toast('자금이 부족합니다');
-  await addCash(me,-cost);const ref=db.ref('offers').push();await ref.set({from:me,to,pct,cost,status:'pending'});
+  await addCash(me,-cost);const ref=rf('offers').push();await ref.set({from:me,to,pct,cost,status:'pending'});
   openM(`<h3>제안 전송</h3><p>${P[to].company} 회장의 응답을 기다리는 중...</p>`);
   ref.on('value',s=>{const o=s.val();if(!o||o.status=='pending'||o.done)return;ref.off();ref.child('done').set(true);
-   if(o.status=='accepted'){db.ref(`holdings/${me}/${to}`).transaction(v=>(v||0)+pct);LOGP(`${P[me].company}가 ${P[to].company} 지분 ${pct}% 인수`)}else addCash(me,o.cost);
+   if(o.status=='accepted'){rf(`holdings/${me}/${to}`).transaction(v=>(v||0)+pct);LOGP(`${P[me].company}가 ${P[to].company} 지분 ${pct}% 인수`)}else addCash(me,o.cost);
    openM(`<h3>${o.status=='accepted'?'인수 수락':'인수 거절'}</h3><p>${P[to].name} 회장이 ${pct}% 지분 인수 제안을 ${o.status=='accepted'?'수락':'거절'}했습니다.</p><button class="p" onclick="closeM()">확인</button>`)})}};
 function showOffer(k,o){
  if(o.status!='pending')return;const f=P[o.from];if(!f)return;
- if(!P[me]||!P[me].alive){return db.ref('offers/'+k+'/status').set('rejected')}
- if($('#modal').style.display=='flex')return setTimeout(()=>db.ref('offers/'+k).get().then(s=>showOffer(k,s.val())),2500);
+ if(!P[me]||!P[me].alive){return rf('offers/'+k+'/status').set('rejected')}
+ if($('#modal').style.display=='flex')return setTimeout(()=>rf('offers/'+k).get().then(s=>showOffer(k,s.val())),2500);
  openM(`<h3>인수 제안 도착</h3><p>${f.company}의 ${f.name} 회장이 우리 회사 지분 <b>${o.pct}%</b>를 <b>${fmt(o.cost)}</b>에 인수하겠다고 합니다.</p>
  <button class="p" id="ac">수락</button><button id="rj">거절</button>`);
- $('#ac').onclick=async()=>{await addCash(me,o.cost);await db.ref('offers/'+k+'/status').set('accepted');closeM()};
- $('#rj').onclick=async()=>{await db.ref('offers/'+k+'/status').set('rejected');closeM()}}
+ $('#ac').onclick=async()=>{await addCash(me,o.cost);await rf('offers/'+k+'/status').set('accepted');closeM()};
+ $('#rj').onclick=async()=>{await rf('offers/'+k+'/status').set('rejected');closeM()}}
 
 $('#b2').onclick=async()=>{const p=P[me];
  if(p.cash<1000)return toast('1000억이 필요합니다');
  if(now()-p.fAt<9e4)return toast(`쿨타임 ${Math.ceil((9e4-(now()-p.fAt))/1e3)}초`);
- await addCash(me,-1000);await db.ref('players/'+me+'/fAt').set(now());toast('공장 건설 승인 심사 중...');
+ await addCash(me,-1000);await rf('players/'+me+'/fAt').set(now());toast('공장 건설 승인 심사 중...');
  setTimeout(async()=>{if(Math.random()<.5){await mulPrice(me,1.12+Math.random()*.1);LOGP(`${p.company} 공장 건설 승인! 주가 상승`,.15)}
   else{LOGP(`${p.company} 공장 건설 승인 거절됨`);toast('승인 실패...')}},2000)};
 
@@ -222,7 +249,7 @@ $('#b3').onclick=()=>{const L=others(),p=P[me],src=p.alive?p.cash:(p.stash||0);
  ${L.map(([i,q])=>`<button data-t="${i}">${q.company} (${q.name})</button>`).join('')}<br><button onclick="closeM()">닫기</button>`);
  document.querySelectorAll('#mb [data-t]').forEach(b=>b.onclick=async()=>{const t=b.dataset.t;closeM();
   await addCash(me,-100,p.alive?'cash':'stash');
-  await db.ref('attacks').push({from:me,to:t,ind:p.ind,t:now()});
+  await rf('attacks').push({from:me,to:t,ind:p.ind,t:now()});
   setTimeout(()=>kill(t,'destroyed',`${P[t].company} 사옥 파괴됨! (${P[me].company}의 ${IND[p.ind].w}) 최종 자산 ${fmt(P[t].cash)}`),2500)})};
 
 $('#b4').onclick=()=>{const p=P[me];
@@ -244,10 +271,10 @@ function invest(){
  <button class="p" id="by">매수</button><button id="sl">매도</button><button onclick="closeM()">닫기</button>`);
  const go=async buy=>{const c=$('#ic').value,a=+$('#ia').value,q=P[c];if(!(a>0))return toast('금액을 입력하세요');
   if(buy){if(!q.alive)return toast('운영 종료된 회사는 매수할 수 없습니다');
-   const r=await db.ref('players/'+me+'/stash').transaction(v=>(v||0)>=a?v-a:undefined);if(!r.committed)return toast('은닉 자금이 부족합니다');
-   await db.ref(`invest/${me}/${c}`).transaction(v=>(v||0)+a/q.price)}
+   const r=await rf('players/'+me+'/stash').transaction(v=>(v||0)>=a?v-a:undefined);if(!r.committed)return toast('은닉 자금이 부족합니다');
+   await rf(`invest/${me}/${c}`).transaction(v=>(v||0)+a/q.price)}
   else{if(a>(my[c]||0)*q.price+1e-6)return toast('보유 금액보다 많습니다');
-   await db.ref(`invest/${me}/${c}`).transaction(v=>Math.max(0,(v||0)-a/q.price));await addCash(me,a,'stash')}
+   await rf(`invest/${me}/${c}`).transaction(v=>Math.max(0,(v||0)-a/q.price));await addCash(me,a,'stash')}
   toast(buy?'매수 완료':'매도 완료');setTimeout(invest,500)};
  $('#by').onclick=()=>go(true);$('#sl').onclick=()=>go(false)}
 $('#b5').onclick=invest;
@@ -260,14 +287,14 @@ function adminPanel(){
  ${Object.entries(P).map(([i,q])=>`<div class="r" style="flex-wrap:wrap;gap:4px"><span>${q.company} (${q.name}) ${q.alive?'':'[퇴임]'}<br><small>현금 ${fmt(q.cash)} · 주가 ${q.price.toLocaleString()}</small></span><span><button data-a="cash" data-i="${i}" data-v="100">+100억</button><button data-a="cash" data-i="${i}" data-v="-100">-100억</button><button data-a="px" data-i="${i}" data-v="1.1">주가▲</button><button data-a="px" data-i="${i}" data-v=".9">주가▼</button><button data-a="kick" data-i="${i}">퇴장</button></span></div>`).join('')}
  <br><button onclick="closeM()">닫기</button>`);
  document.querySelectorAll('#mb [data-a]').forEach(b=>b.onclick=async()=>{const a=b.dataset.a,i=b.dataset.i,v=+b.dataset.v;
-  if(a=='time')await db.ref('meta/endAt').set(now()+(+$('#am').value||GAME_MIN)*6e4);
-  else if(a=='end'){if(confirm('게임을 즉시 종료할까요?'))await db.ref('meta/over').set(true)}
+  if(a=='time')await rf('meta/endAt').set(now()+(+$('#am').value||GAME_MIN)*6e4);
+  else if(a=='end'){if(confirm('게임을 즉시 종료할까요?'))await rf('meta/over').set(true)}
   else if(a=='issue')await doIssue();
   else if(a=='meteor'){if(confirm('모든 사옥에 운석을 떨어뜨리고 게임을 끝낼까요?'))await meteor()}
-  else if(a=='reset'){if(confirm('모든 데이터를 삭제하고 처음부터 다시 시작할까요?')){await db.ref().update({players:null,holdings:null,offers:null,attacks:null,log:null,pos:null,claims:null,invest:null,meta:{resetAt:now()}});return closeM()}}
+  else if(a=='reset'){if(confirm('모든 데이터를 삭제하고 처음부터 다시 시작할까요?')){await rf().update({players:null,holdings:null,offers:null,attacks:null,log:null,pos:null,claims:null,invest:null,meta:{resetAt:now()}});return closeM()}}
   else if(a=='cash')await addCash(i,v);
   else if(a=='px')await mulPrice(i,v);
-  else if(a=='kick'){if(confirm(P[i].name+' 님을 퇴장시킬까요?'))await db.ref().update({['players/'+i]:null,['holdings/'+i]:null,['invest/'+i]:null,['pos/'+i]:null})}
+  else if(a=='kick'){if(confirm(P[i].name+' 님을 퇴장시킬까요?'))await rf().update({['players/'+i]:null,['holdings/'+i]:null,['invest/'+i]:null,['pos/'+i]:null})}
   setTimeout(adminPanel,600)})}
 $('#b7').onclick=adminPanel;
 
@@ -289,7 +316,11 @@ function finish(){
  if(over)return;over=true;
  const R=Object.entries(P).map(([i,p])=>[p,score(p,i)]).sort((a,b)=>b[1]-a[1]);if(!R.length)return;
  openM(`<h3>게임 종료</h3><p>우승: <b style="color:#c26a00">${R[0][0].company} (${R[0][0].name})</b></p>
- ${R.map(([p,sc],i)=>`<div class="r"><span>${i+1}. ${p.company} (${p.name})</span><span>${fmt(sc)}</span></div>`).join('')}`)}
+ ${R.map(([p,sc],i)=>`<div class="r"><span>${i+1}. ${p.company} (${p.name})</span><span>${fmt(sc)}</span></div>`).join('')}
+ <button class="p" id="nr">새 방 만들기</button><p><small>한 명이 누르면 모두 같은 새 방으로 이동합니다. (이전 방 코드: ${room})</small></p>`);
+ const go=c=>{location.href=location.pathname+'?room='+c+(TEST?'&test':'')};
+ rf('meta/nextRoom').on('value',x=>{if(x.val()&&$('#nr'))$('#nr').textContent='새 방으로 이동 ('+x.val()+')'});
+ $('#nr').onclick=async()=>{$('#nr').disabled=true;try{const c=await makeRoom();const r=await rf('meta/nextRoom').transaction(v=>v||c);go(r.snapshot.val())}catch(e){toast('새 방 생성에 실패했습니다');$('#nr').disabled=false}}}
 
 /* ---------- 3D ---------- */
 let sc,cam,ren,B={},A={},fx=[],keys={},myPos={x:0,z:10},lastPos=0,yaw=0,pitch=.5,dist=18;
@@ -335,7 +366,7 @@ function frame(dt,t){
   const vx=rt*Math.cos(yaw)-fw*Math.sin(yaw),vz=-rt*Math.sin(yaw)-fw*Math.cos(yaw),sp=ADM?30:14;
   myPos.x=Math.max(-45,Math.min(45,myPos.x+vx*sp*dt));myPos.z=Math.max(-300,Math.min(30,myPos.z+vz*sp*dt));
   if(av){av.position.x=myPos.x;av.position.z=myPos.z;if(vx||vz)av.rotation.y=Math.atan2(vx,vz);
-   if(t-lastPos>250&&(vx||vz)){lastPos=t;db.ref('pos/'+me).set({x:myPos.x,z:myPos.z})}}
+   if(t-lastPos>250&&(vx||vz)){lastPos=t;rf('pos/'+me).set({x:myPos.x,z:myPos.z})}}
   const cp=Math.cos(pitch);cam.position.lerp(new THREE.Vector3(myPos.x+Math.sin(yaw)*dist*cp,Math.sin(pitch)*dist+1,myPos.z+Math.cos(yaw)*dist*cp),.15);cam.lookAt(myPos.x,2,myPos.z)}
  for(const id in A)if(id!=me&&POS[id]){A[id].position.x+=(POS[id].x-A[id].position.x)*.2;A[id].position.z+=(POS[id].z-A[id].position.z)*.2}
  for(const id in B){const b=B[id];let h=b.h;
